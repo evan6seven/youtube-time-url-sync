@@ -6,7 +6,7 @@ Userscript that tracks playback time in `localStorage` while active and lets you
 - Runs on YouTube and Kick pages through a userscript manager.
 - Adds a compact floating control with an active/inactive tracking toggle, the formatted saved time, a button to send the saved time to the URL bar, and a close button.
 - Time tracking starts **inactive** when the script loads (and resets to inactive when navigating to a different video). Toggling active/inactive only controls time tracking—it does not disable the rest of the script.
-- While tracking is **active**, the current playback time is saved to `localStorage` immediately and updated every 3 seconds.
+- While tracking is **active**, the current playback time is saved to a shared `localStorage` key immediately and updated every 3 seconds, so a time saved on one video can be applied to another video on the same site.
 - Clicking the **URL** button writes the current saved time from `localStorage` to the URL's `t` param in-place via `history.replaceState`.
 - Clicking the close (×) button stops tracking, removes the URL's `t` parameter, and hides the control until the page is reloaded.
 - On YouTube watch and live pages with live chat, it closes the side chat on page load. If you reopen chat manually, it stays open.

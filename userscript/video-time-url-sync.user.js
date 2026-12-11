@@ -200,33 +200,30 @@
     return `${minutes}:${String(remainingSeconds).padStart(2, "0")}`;
   };
 
-  const STORAGE_KEY_PREFIX = "video-time-url-sync:time:";
+  const SAVED_TIME_STORAGE_KEY = "video-time-url-sync:saved-time";
   const TRACKING_INTERVAL_MS = 3000;
 
-  const getStorageKey = () => {
+  const getVideoKey = () => {
     const { hostname, pathname, search } = window.location;
 
     if (isYouTubeHost(hostname)) {
       if (pathname !== "/watch") return null;
       const videoId = new URLSearchParams(search).get("v");
-      return videoId ? `${STORAGE_KEY_PREFIX}youtube:${videoId}` : null;
+      return videoId ? `youtube:${videoId}` : null;
     }
 
     if (isKickHost(hostname)) {
       if (!isKickSyncablePath(pathname)) return null;
       const normalizedPath = pathname.replace(/\/+$/, "") || "/";
-      return `${STORAGE_KEY_PREFIX}kick:${normalizedPath}`;
+      return `kick:${normalizedPath}`;
     }
 
     return null;
   };
 
   const getSavedTime = () => {
-    const storageKey = getStorageKey();
-    if (!storageKey) return null;
-
     try {
-      const rawValue = window.localStorage.getItem(storageKey);
+      const rawValue = window.localStorage.getItem(SAVED_TIME_STORAGE_KEY);
       if (rawValue === null || !/^\d+$/.test(rawValue.trim())) return null;
       const seconds = Number.parseInt(rawValue, 10);
       return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
@@ -238,8 +235,6 @@
 
   const saveCurrentPlaybackTime = () => {
     if (!isSyncablePage()) return false;
-    const storageKey = getStorageKey();
-    if (!storageKey) return false;
     const video = getVideoElement();
     if (!video) return false;
     if (!Number.isFinite(video.currentTime) || video.currentTime < 0) return false;
@@ -249,7 +244,7 @@
     try {
       const existing = getSavedTime();
       if (existing === seconds) return false;
-      window.localStorage.setItem(storageKey, String(seconds));
+      window.localStorage.setItem(SAVED_TIME_STORAGE_KEY, String(seconds));
       return true;
     } catch (error) {
       log("failed to save time to localStorage", error);
@@ -684,7 +679,7 @@
   let widgetDismissed = false;
   let trackingActive = false;
   let trackingIntervalId = null;
-  let currentStorageKey = getStorageKey();
+  let currentVideoKey = getVideoKey();
 
   const stopTrackingTimer = () => {
     if (trackingIntervalId !== null) {
@@ -718,8 +713,8 @@
     }
 
     log("time tracking state changed", {
-      storageKey: getStorageKey(),
       trackingActive,
+      videoKey: getVideoKey(),
     });
     updateWidget();
   };
@@ -808,9 +803,9 @@
   };
 
   const handleUrlChange = () => {
-    const nextStorageKey = getStorageKey();
-    if (nextStorageKey !== currentStorageKey) {
-      currentStorageKey = nextStorageKey;
+    const nextVideoKey = getVideoKey();
+    if (nextVideoKey !== currentVideoKey) {
+      currentVideoKey = nextVideoKey;
       if (trackingActive) {
         setTrackingActive(false);
       }
@@ -847,7 +842,7 @@
   window.addEventListener("popstate", handleUrlChange);
   window.addEventListener("load", updateWidget);
   window.addEventListener("storage", (event) => {
-    if (event.key === null || event.key === getStorageKey()) {
+    if (event.key === null || event.key === SAVED_TIME_STORAGE_KEY) {
       updateWidget();
     }
   });
