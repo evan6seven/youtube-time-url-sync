@@ -4,8 +4,8 @@ Project: userscript that syncs supported video URLs' `t` parameter with the curr
 
 Key points
 - Target: YouTube watch pages and Kick pages matched by the userscript metadata.
-- Behavior: Does not auto-sync time. Clicking the in-page sync button sets `t` to the current playback time via `history.replaceState`.
-- UI: The userscript adds a compact bottom-center control with a sync button and URL time display.
+- Behavior: Starts with time tracking inactive on load. Toggling tracking active saves playback time to `localStorage` every 3 seconds (toggling only affects time tracking, not the rest of the script). Clicking the URL button writes the saved time from `localStorage` to `t` via `history.replaceState`.
+- UI: The userscript adds a compact control with an active/inactive tracking toggle, a formatted saved-time display (no raw seconds), a send-to-URL button, and a close button.
 - Kick VOD behavior: On `/.../videos/...` pages, the userscript unmutes the player, closes the chat sidebar, and enables theater mode on page load/navigation. The sync button must not toggle chat or theater mode.
 - Skips: YouTube Shorts are ignored implicitly because path `/watch` is required; YouTube live streams with DVR are supported.
 

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Video Time URL Sync
 // @namespace    https://github.com/evan6seven/youtube-time-url-sync
-// @version      1.2.28
-// @description  Adds an in-page button to sync supported video URLs' t= parameter with the current playback time.
+// @version      1.3.0
+// @description  Tracks playback time in localStorage on demand and lets you send the saved time to the URL's t= parameter.
 // @author       evfrenkel
 // @match        *://youtube.com/*
 // @match        *://*.youtube.com/*
@@ -200,23 +200,68 @@
     return `${minutes}:${String(remainingSeconds).padStart(2, "0")}`;
   };
 
-  const getUrlTime = () => {
-    const url = new URL(window.location.href);
-    const rawTime = url.searchParams.get("t");
-    const seconds = parseInt(rawTime, 10);
+  const STORAGE_KEY_PREFIX = "video-time-url-sync:time:";
+  const TRACKING_INTERVAL_MS = 3000;
 
-    return Number.isFinite(seconds) && seconds >= 0
-      ? { rawTime, seconds }
-      : { rawTime: null, seconds: null };
+  const getStorageKey = () => {
+    const { hostname, pathname, search } = window.location;
+
+    if (isYouTubeHost(hostname)) {
+      if (pathname !== "/watch") return null;
+      const videoId = new URLSearchParams(search).get("v");
+      return videoId ? `${STORAGE_KEY_PREFIX}youtube:${videoId}` : null;
+    }
+
+    if (isKickHost(hostname)) {
+      if (!isKickSyncablePath(pathname)) return null;
+      const normalizedPath = pathname.replace(/\/+$/, "") || "/";
+      return `${STORAGE_KEY_PREFIX}kick:${normalizedPath}`;
+    }
+
+    return null;
   };
 
-  const syncTimeToUrl = () => {
+  const getSavedTime = () => {
+    const storageKey = getStorageKey();
+    if (!storageKey) return null;
+
+    try {
+      const rawValue = window.localStorage.getItem(storageKey);
+      if (rawValue === null || !/^\d+$/.test(rawValue.trim())) return null;
+      const seconds = Number.parseInt(rawValue, 10);
+      return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+    } catch (error) {
+      log("failed to read saved time from localStorage", error);
+      return null;
+    }
+  };
+
+  const saveCurrentPlaybackTime = () => {
     if (!isSyncablePage()) return false;
+    const storageKey = getStorageKey();
+    if (!storageKey) return false;
     const video = getVideoElement();
     if (!video) return false;
     if (!Number.isFinite(video.currentTime) || video.currentTime < 0) return false;
 
     const seconds = Math.max(0, Math.floor(video.currentTime));
+
+    try {
+      const existing = getSavedTime();
+      if (existing === seconds) return false;
+      window.localStorage.setItem(storageKey, String(seconds));
+      return true;
+    } catch (error) {
+      log("failed to save time to localStorage", error);
+      return false;
+    }
+  };
+
+  const sendSavedTimeToUrl = () => {
+    if (!isSyncablePage()) return false;
+    const seconds = getSavedTime();
+    if (seconds === null) return false;
+
     const url = new URL(window.location.href);
     const existing = parseInt(url.searchParams.get("t"), 10);
     if (Number.isFinite(existing) && existing === seconds) return true;
@@ -495,16 +540,24 @@
     const widget = document.createElement("div");
     widget.id = "video-time-url-sync";
 
-    const syncButton = document.createElement("button");
-    syncButton.type = "button";
-    syncButton.className = "vtus-button vtus-sync";
-    syncButton.setAttribute("aria-label", "Sync URL time");
-    syncButton.title = "Sync URL time";
-    syncButton.textContent = "↻";
+    const toggleButton = document.createElement("button");
+    toggleButton.type = "button";
+    toggleButton.className = "vtus-button vtus-toggle";
+    toggleButton.setAttribute("aria-pressed", "false");
+    toggleButton.setAttribute("aria-label", "Start time tracking");
+    toggleButton.title = "Start time tracking";
+    toggleButton.textContent = "Inactive";
 
     const timeDisplay = document.createElement("span");
     timeDisplay.className = "vtus-display";
     timeDisplay.setAttribute("aria-live", "polite");
+
+    const sendUrlButton = document.createElement("button");
+    sendUrlButton.type = "button";
+    sendUrlButton.className = "vtus-button vtus-sync";
+    sendUrlButton.setAttribute("aria-label", "Send saved time to URL");
+    sendUrlButton.title = "Send saved time to URL";
+    sendUrlButton.textContent = "URL";
 
     const closeButton = document.createElement("button");
     closeButton.type = "button";
@@ -513,7 +566,7 @@
     closeButton.title = "Close and remove URL time";
     closeButton.textContent = "×";
 
-    widget.append(syncButton, timeDisplay, closeButton);
+    widget.append(toggleButton, timeDisplay, sendUrlButton, closeButton);
 
     const style = document.createElement("style");
     style.id = "video-time-url-sync-style";
@@ -527,7 +580,7 @@
         display: flex;
         align-items: center;
         gap: 4px;
-        padding: 0;
+        padding: 2px;
         color: #cbd5e1;
         background: rgba(15, 23, 42, 0.92);
         border: 0;
@@ -546,29 +599,70 @@
       }
 
       #video-time-url-sync .vtus-button {
-        width: 30px;
+        min-width: 30px;
         min-height: 30px;
         padding: 0;
         color: #cbd5e1;
         background: transparent;
         border: 0;
         border-radius: 6px;
-        font: 20px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        font-weight: 700;
+        font: 12px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-weight: 600;
         cursor: pointer;
       }
 
-      #video-time-url-sync .vtus-button:hover {
+      #video-time-url-sync .vtus-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 8px;
+      }
+
+      #video-time-url-sync .vtus-toggle::before {
+        content: "";
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: #64748b;
+        flex: none;
+      }
+
+      #video-time-url-sync .vtus-toggle.is-active {
+        color: #dcfce7;
+        background: rgba(34, 197, 94, 0.2);
+      }
+
+      #video-time-url-sync .vtus-toggle.is-active::before {
+        background: #22c55e;
+      }
+
+      #video-time-url-sync .vtus-toggle.is-active:hover {
+        background: rgba(34, 197, 94, 0.3);
+      }
+
+      #video-time-url-sync .vtus-sync {
+        padding: 0 8px;
+      }
+
+      #video-time-url-sync .vtus-close {
+        width: 30px;
+        font-size: 20px;
+        font-weight: 700;
+      }
+
+      #video-time-url-sync .vtus-button:not(:disabled):hover {
         background: rgba(248, 250, 252, 0.12);
       }
 
       #video-time-url-sync .vtus-button:disabled {
         cursor: not-allowed;
-        opacity: 0.6;
+        opacity: 0.5;
       }
 
       #video-time-url-sync .vtus-display {
+        padding: 0 4px;
         white-space: nowrap;
+        font-variant-numeric: tabular-nums;
       }
     `;
 
@@ -583,30 +677,91 @@
   };
 
   let widget;
-  let button;
+  let toggleButton;
+  let sendUrlButton;
   let display;
   let closeButton;
   let widgetDismissed = false;
+  let trackingActive = false;
+  let trackingIntervalId = null;
+  let currentStorageKey = getStorageKey();
+
+  const stopTrackingTimer = () => {
+    if (trackingIntervalId !== null) {
+      window.clearInterval(trackingIntervalId);
+      trackingIntervalId = null;
+    }
+  };
+
+  const startTrackingTimer = () => {
+    stopTrackingTimer();
+    trackingIntervalId = window.setInterval(() => {
+      if (!trackingActive) {
+        stopTrackingTimer();
+        return;
+      }
+
+      if (saveCurrentPlaybackTime()) {
+        updateWidget();
+      }
+    }, TRACKING_INTERVAL_MS);
+  };
+
+  const setTrackingActive = (nextActive) => {
+    trackingActive = Boolean(nextActive) && isSyncablePage();
+
+    if (trackingActive) {
+      saveCurrentPlaybackTime();
+      startTrackingTimer();
+    } else {
+      stopTrackingTimer();
+    }
+
+    log("time tracking state changed", {
+      storageKey: getStorageKey(),
+      trackingActive,
+    });
+    updateWidget();
+  };
 
   const ensureWidget = () => {
-    if (widget?.isConnected && button?.isConnected && display?.isConnected && closeButton?.isConnected) return true;
+    if (
+      widget?.isConnected &&
+      toggleButton?.isConnected &&
+      sendUrlButton?.isConnected &&
+      display?.isConnected &&
+      closeButton?.isConnected
+    ) {
+      return true;
+    }
 
     widget = createWidget();
-    button = widget.querySelector(".vtus-sync");
+    toggleButton = widget.querySelector(".vtus-toggle");
+    sendUrlButton = widget.querySelector(".vtus-sync");
     display = widget.querySelector(".vtus-display");
     closeButton = widget.querySelector(".vtus-close");
 
-    if (!(button instanceof HTMLButtonElement) || !(display instanceof HTMLElement) || !(closeButton instanceof HTMLButtonElement)) {
+    if (
+      !(toggleButton instanceof HTMLButtonElement) ||
+      !(sendUrlButton instanceof HTMLButtonElement) ||
+      !(display instanceof HTMLElement) ||
+      !(closeButton instanceof HTMLButtonElement)
+    ) {
       return false;
     }
 
-    button.addEventListener("click", () => {
-      syncTimeToUrl();
+    toggleButton.addEventListener("click", () => {
+      setTrackingActive(!trackingActive);
+    });
+
+    sendUrlButton.addEventListener("click", () => {
+      sendSavedTimeToUrl();
       updateWidget();
     });
 
     closeButton.addEventListener("click", () => {
       widgetDismissed = true;
+      setTrackingActive(false);
       const url = new URL(window.location.href);
       url.searchParams.delete("t");
       nativeReplaceState.call(history, history.state, "", `${url.pathname}${url.search}${url.hash}`);
@@ -626,23 +781,41 @@
     }
 
     const syncable = isSyncablePage();
-    const { rawTime, seconds } = getUrlTime();
+    const savedSeconds = getSavedTime();
     const isKickPage = isKickHost(window.location.hostname);
 
     widget.classList.toggle("vtus-kick", isKickPage);
     widget.hidden = widgetDismissed || !syncable;
-    button.disabled = !syncable;
-    display.textContent = rawTime === null ? "none" : `${rawTime} (${formatSeconds(seconds)})`;
+
+    toggleButton.disabled = !syncable;
+    toggleButton.classList.toggle("is-active", trackingActive);
+    toggleButton.setAttribute("aria-pressed", String(trackingActive));
+    toggleButton.textContent = trackingActive ? "Active" : "Inactive";
+    toggleButton.setAttribute("aria-label", trackingActive ? "Stop time tracking" : "Start time tracking");
+    toggleButton.title = trackingActive ? "Stop time tracking" : "Start time tracking";
+
+    sendUrlButton.disabled = !syncable || savedSeconds === null;
+    display.textContent = savedSeconds === null ? "none" : formatSeconds(savedSeconds);
     log("updated widget", {
       hidden: widget.hidden,
       hostname: window.location.hostname,
       isKickPage,
       pathname: window.location.pathname,
+      savedSeconds,
       syncable,
+      trackingActive,
     });
   };
 
   const handleUrlChange = () => {
+    const nextStorageKey = getStorageKey();
+    if (nextStorageKey !== currentStorageKey) {
+      currentStorageKey = nextStorageKey;
+      if (trackingActive) {
+        setTrackingActive(false);
+      }
+    }
+
     updateWidget();
     closeYouTubeLiveChat();
     clickKickVodPlayerControls();
@@ -673,6 +846,11 @@
 
   window.addEventListener("popstate", handleUrlChange);
   window.addEventListener("load", updateWidget);
+  window.addEventListener("storage", (event) => {
+    if (event.key === null || event.key === getStorageKey()) {
+      updateWidget();
+    }
+  });
   window.addEventListener("video-time-url-sync:urlchange", handleUrlChange);
   window.addEventListener("yt-navigate-finish", handleUrlChange);
 
